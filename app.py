@@ -1,23 +1,30 @@
 import streamlit as st
 import os, re, time
+import pandas as pd
 
 # -----------------------
-# SESSION STATE (ADD HERE)
+# SESSION STATE
 # -----------------------
 if "flicker_running" not in st.session_state:
     st.session_state.flicker_running = False
 
+if "results" not in st.session_state:
+    st.session_state.results = []
+
 # -----------------------
-# CONFIG
+# CONFIGURATION
 # -----------------------
 BASE_DIR = os.path.join(os.path.dirname(__file__), "KonFiG-IQA", "IMAGES")
-st.write("BASE_DIR:", BASE_DIR)
-st.write("Exists?", os.path.exists(BASE_DIR))
 
 reference_path = os.path.join(BASE_DIR, "reference_images")
 
+# VERIFY BASE_DIR EXISTS
+if not os.path.exists(BASE_DIR):
+    st.error(f"Folder not found: {BASE_DIR}")
+    st.stop()
+
 # -----------------------
-# HELPERS
+# HELPER FUNCTIONS
 # -----------------------
 def get_image_path(folder, level):
     """Find exact image for a given distortion level."""
@@ -45,6 +52,12 @@ def get_available_levels(folder):
 
     return sorted(set(levels))
 
+def get_reference_image(img_name):
+        for f in os.listdir(reference_path):
+            if img_name in f:
+                return os.path.join(reference_path, f)
+        return None
+
 # -----------------------
 # VERIFY BASE_DIR
 # -----------------------
@@ -57,9 +70,8 @@ if not os.path.exists(BASE_DIR):
 # -----------------------
 st.title("Artifact Visibility Explorer")
 
-# Only include directories in the image list
 # -----------------------
-# NEW DATA SELECTION
+# DATA SELECTION PIPELINE
 # -----------------------
 
 # Level 1: Part (e.g., PartA)
@@ -92,47 +104,146 @@ if not distortions:
 distortion = st.selectbox("Select Distortion", distortions, key="distortion")
 distortion_path = os.path.join(source_path, distortion)
 levels = get_available_levels(distortion_path)
-st.write("Available levels:", levels)
-
-st.write("Selected folder:", distortion_path)
-st.write("Files:", os.listdir(distortion_path)[:5])
-
-mode = st.radio("Mode", ["Side-by-Side", "Flicker"])
 
 # -----------------------
-# SIDE-BY-SIDE MODE
+# EXPERIMENT MODE SELECTION
 # -----------------------
-if mode == "Side-by-Side":
+mode = st.radio("Mode", ["Triplet", "Sequential", "Flicker"])
 
-    col1, col2 = st.columns(2)
+# -----------------------
+# TRIPLET COMPARISON MODE
+# -----------------------
+if mode == "Triplet":
 
-    level_left = col1.select_slider("Left Distortion", options=levels)
-    level_right = col2.select_slider("Right Distortion", options=levels)
+    ref_path = get_reference_image(source)
 
-    img_left = get_image_path(distortion_path, level_left)
-    img_right = get_image_path(distortion_path, level_right)
+    level_A = st.select_slider("Distortion A", options=levels, key="trip_A")
+    level_B = st.select_slider("Distortion B", options=levels, key="trip_B")
 
-    if img_left:
-        col1.image(img_left, caption=f"Level {level_left}")
+    img_A = get_image_path(distortion_path, level_A)
+    img_B = get_image_path(distortion_path, level_B)
+
+    if not ref_path or not img_A or not img_B:
+        st.error("Missing images")
+        st.stop()
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.image(img_A, caption=f"A (Level {level_A})")
+    col2.image(ref_path, caption="Source")
+    col3.image(img_B, caption=f"B (Level {level_B})")
+
+    choice = st.radio("Which is closer to source?", ["A", "B"], horizontal=True)
+
+    if st.button("Submit"):
+
+        st.session_state.results.append({
+            "mode": "Triplet",
+            "source": source,
+            "distortion": distortion,
+            "level_A": level_A,
+            "level_B": level_B,
+            "choice": choice
+        })
+
+        st.success("Response recorded")
+
+# -----------------------
+# SEQUENTIAL COMPARISON MODE
+# -----------------------
+elif mode == "Sequential":
+
+    ref_path = get_reference_image(source)
+
+    level_A = st.select_slider("Distortion A", options=levels, key="seqA")
+    level_B = st.select_slider("Distortion B", options=levels, key="seqB")
+
+    img_A = get_image_path(distortion_path, level_A)
+    img_B = get_image_path(distortion_path, level_B)
+
+    if not ref_path or not img_A or not img_B:
+        st.error("Missing images")
+        st.stop()
+
+    # initialize state
+    if "seq_step" not in st.session_state:
+        st.session_state.seq_step = 0
+
+    # -------------------
+    # STEP 1: Source vs A
+    # -------------------
+    if st.session_state.seq_step == 0:
+
+        st.write("Step 1: Source vs A")
+
+        col1, col2 = st.columns(2)
+        col1.image(ref_path, caption="Source")
+        col2.image(img_A, caption=f"A (Level {level_A})")
+
+        if st.button("Next"):
+            st.session_state.seq_step = 1
+            st.rerun()
+
+    # -------------------
+    # STEP 2: Source vs B
+    # -------------------
+    elif st.session_state.seq_step == 1:
+
+        st.write("Step 2: Source vs B")
+
+        col1, col2 = st.columns(2)
+        col1.image(ref_path, caption="Source")
+        col2.image(img_B, caption=f"B (Level {level_B})")
+
+        if st.button("Next (Decision)"):
+            st.session_state.seq_step = 2
+            st.rerun()
+
+    # -------------------
+    # STEP 3: Decision
+    # -------------------
     else:
-        col1.warning("Image not found")
 
-    if img_right:
-        col2.image(img_right, caption=f"Level {level_right}")
-    else:
-        col2.warning("Image not found")
+        st.write("Final decision")
+
+        # initialize persistent choice
+        if "seq_choice" not in st.session_state:
+            st.session_state.seq_choice = None
+
+        st.session_state.seq_choice = st.radio(
+            "Which is closer to the source?",
+            ["A", "B"],
+            horizontal=True,
+            key="seq_radio"
+        )
+
+        if st.button("Submit"):
+
+            st.session_state.results.append({
+                "mode": "Sequential",
+                "source": source,
+                "distortion": distortion,
+                "level_A": level_A,
+                "level_B": level_B,
+                "choice": st.session_state.seq_choice
+            })
+
+            st.success("Response recorded")
+
+            time.sleep(0.8)
+
+            # RESET properly
+            st.session_state.seq_step = 0
+            st.session_state.seq_choice = None
+
+            st.rerun()
 
 # -----------------------
-# FLICKER MODE (FIXED)
+# FLICKER COMPARISON MODE
 # -----------------------
-else:
+elif mode == "Flicker":
+
     level = st.select_slider("Distortion Level", options=levels)
-
-    def get_reference_image(img_name):
-        for f in os.listdir(reference_path):
-            if img_name in f:
-                return os.path.join(reference_path, f)
-        return None
 
     ref_path = get_reference_image(source)
     dist_path = get_image_path(distortion_path, level)
@@ -142,6 +253,8 @@ else:
         st.stop()
 
     speed = st.slider("Flicker Speed (ms)", 100, 1000, 300)
+
+    st.write("⚠️ Flicker mode runs continuously while active")
 
     col1, col2 = st.columns(2)
 
@@ -168,3 +281,20 @@ else:
         time.sleep(speed / 1000)
         st.session_state.flicker_index += 1
         st.rerun()
+
+# -----------------------
+# RESULTS STORAGE & EXPORT
+# -----------------------
+st.write("### Export Data")
+
+if st.button("Download CSV"):
+
+    df = pd.DataFrame(st.session_state.results)
+    csv = df.to_csv(index=False)
+
+    st.download_button(
+        label="Download results file",
+        data=csv,
+        file_name="iqa_results.csv",
+        mime="text/csv"
+    )
