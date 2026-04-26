@@ -1,20 +1,22 @@
-# Virtual environment (NEVER push this)
+# Virtual environment
 venv/
 env/
 .venv/
 
-# Python cache files
+# Python cache
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 
-# Streamlit cache
-.streamlit/
+# Streamlit config (optional: keep if you have secrets)
+.streamlit/secrets.toml
 
-# OS junk files
+# Logs / temp
+*.log
+
+# OS junk
 .DS_Store
 Thumbs.db
 
-# IDE files (optional but good)
+# IDE
 .vscode/
 .idea/
